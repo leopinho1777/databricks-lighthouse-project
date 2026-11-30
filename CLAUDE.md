@@ -17,24 +17,29 @@ Audience: recruiters and hiring managers (junior/mid developer roles).
 
 A data pipeline for the "Lighthouse" project (Grupo 10 / TeslaVinci): incremental ingestion from SQL Server into the Bronze layer of Databricks (Unity Catalog), followed by dbt transformations into a star schema, with LGPD governance (dynamic column masking, RBAC) and orchestration via Databricks Workflows.
 
-**Note:** This is a mock database intended for learning purposes and does not update in production. The source data already contains some future-dated records which the team has decided to filter out via the `filter_valid_orders()` and related macros in `dbt/macros/data_quality_and_dedupe.sql`.
+The repository lives on GitHub (`leopinho1777/databricks-lighthouse-project`), moved from Bitbucket. The source SQL Server is no longer available: the Bronze layer is rebuilt by the `restore` job from the archive attached to the GitHub Release `data-v1` (see [`data/README.md`](data/README.md#download-and-restore)).
+
+**Note:** This is a mock database intended for learning purposes and does not update in production. The source data already contains some future-dated records which the team has decided to filter out: `filter_future_dated()` (`dbt/macros/filter_future_dated.sql`) removes them, and `filter_valid_orders()` (`dbt/macros/data_quality_and_dedupe.sql`) removes the order items, payments and fiscal invoices of removed orders. Items of removed returns, purchase orders and goods receipts stay in staging and are dropped by the intermediate inner joins.
 
 ## Repository structure
 
-This repo contains **three independent Databricks Asset Bundles** plus a dbt project. Each bundle has its own `databricks.yml` and is deployed/run separately — there is no single root bundle.
+This repo contains **four independent Databricks Asset Bundles** plus a dbt project. Each bundle has its own `databricks.yml` and is deployed/run separately — there is no single root bundle.
 
 ```
 databricks/
-  ingestion/       # Bundle "grupo10": SQL Server -> Bronze ingestion job
+  ingestion/       # Bundle "grupo10": SQL Server and BCB -> Bronze ingestion job, restore job, governance notebooks
   transformation/  # Bundle "transformation": runs `dbt build` as a Databricks job task
   orchestration/   # Bundle "orchestration": top-level job that chains ingestion -> transformation
+  rag/             # Bundle "rag": RAG chat assistant (indexing job + Streamlit app)
 dbt/                # dbt project ("desafio_lh"): staging -> intermediate -> marts (star schema)
 forecasting/        # Demand-forecasting analysis (baselines, features, five model experiments), not a deployed bundle (see below)
+data/               # Source data: table definitions, CSV samples and their generator, ER diagrams
+docs/               # Power BI dashboard guide
 ```
 
-`databricks/orchestration` does **not** reference the other two bundles by include; it wires them together at the Databricks job level via hardcoded `job_id`s in `orchestration_job.yml` (`run_job_task`), so the ingestion and transformation jobs must already be deployed before the orchestration job can run.
+`databricks/orchestration` does **not** reference the other bundles by include; it wires ingestion and transformation together at the Databricks job level via hardcoded `job_id`s in `orchestration_job.yml` (`run_job_task`), so both jobs must already be deployed before the orchestration job can run. The committed ids belong to the original project workspace.
 
-Each bundle target (`dev`/`prod`) is configured in its own `databricks.yml`. `dev` is always the default target and resolves to per-user schemas (e.g. `${workspace.current_user.short_name}_analytics`); `prod` points at the `lh_nautical` catalog on a fixed workspace host. Local, uncommitted overrides (per-developer workspace host / schema) live in `databricks.local.yml` at the repo root, included by the ingestion and orchestration bundles — each developer creates their own copy; it is not checked in.
+Each bundle target (`dev`/`prod`) is configured in its own `databricks.yml`. `dev` is always the default target and uses the `develop` catalog unless overridden: `transformation` and `rag` resolve to per-user schemas (e.g. `${workspace.current_user.short_name}_analytics`), `ingestion` uses schema `bronze`, and `orchestration` uses `dev_schema` (default `develop`). The `prod` targets point at the `lh_nautical` catalog on the original project workspace and are kept as a reference; set your own host to deploy elsewhere. Local, uncommitted overrides (per-developer workspace host / schema) live in `databricks.local.yml` at the repo root, included by the ingestion, orchestration and rag bundles — each developer creates their own copy; it is not checked in.
 
 The ingestion Python package is `databricks/ingestion/src/grupo10/`.
 
@@ -58,25 +63,30 @@ uv run ruff check .
 Deploy / run a specific bundle (run from within that bundle's directory, e.g. `databricks/ingestion`):
 ```bash
 databricks bundle deploy --target dev   # or prod
-databricks bundle run ingestion         # job name as defined in that bundle's resources/*.yml
+databricks bundle run restore           # job name as defined in that bundle's resources/*.yml
 ```
 
-dbt (run from `dbt/`, against a configured `desafio_lh` profile — in CI/CD this runs as the `dbt_build` task inside the `transformation` bundle instead):
+In `databricks/ingestion`, `restore` rebuilds Bronze from the archive uploaded to the `archive` volume and creates the tables unmasked. The `ingestion` job's table tasks need the original SQL Server, which is gone.
+
+dbt (run from `dbt/`, against a configured `desafio_lh` profile; as a Databricks job it runs as the `dbt_build` task of the `transformation` bundle):
 ```bash
 dbt deps
 dbt build
 dbt docs generate && dbt docs serve
 ```
 
-There is no configured CI (bitbucket-pipelines.yml is still the unfilled starter template) — treat `pytest`, `ruff`, and `dbt build` above as the checks to run manually before considering a change done.
+There is no CI (`bitbucket-pipelines.yml` is a leftover Bitbucket starter template, which GitHub ignores) — treat `pytest`, `ruff`, and `dbt build` above as the checks to run manually before considering a change done.
 
 ## Ingestion architecture (`databricks/ingestion`)
 
 The `ingestion` job (`resources/ingestion.job.yml`) runs as notebook tasks against Bronze:
 
 ```
-setup -> ingest_tables (for_each per table, concurrency 5) -> ingest_bcb_exchange_rates -> check_bcb_consecutive_failures (only on failure)
+setup -> ingest_tables (for_each per table, concurrency 5)
+setup -> ingest_bcb_exchange_rates -> check_bcb_consecutive_failures (only on failure)
 ```
+
+The separate `restore` job (`resources/restore.job.yml`) is a single task (`src/restore_bronze_from_archive.py`, logic in `src/grupo10/restore.py`) that creates or replaces each table from its archived DDL (repointed to the target catalog and schema, without column masks, default collation or table properties), loads its parquet data and checks the row count.
 
 - `setup` creates the catalog/schema, control/audit tables, and emits the list of tables (from `tables_config.json`) for the `for_each_task` to fan out over.
 - Per-table ingestion strategy is chosen by primary key shape in `run_incremental_ingestion()` (`src/grupo10/ingest.py`):
@@ -85,7 +95,7 @@ setup -> ingest_tables (for_each per table, concurrency 5) -> ingest_bcb_exchang
   - All writes are idempotent; a batch write failure re-raises so the Databricks task fails and can be selectively rerun.
 - `_ingestion_audit` records status/duration/row-count/error per table run (`src/grupo10/utils/audit.py`).
 - `src/grupo10/utils/alerting.py` tracks a separate daily run-history table keyed by `(task_name, run_date)` and computes consecutive-failure streaks — used by `check_bcb_consecutive_failures.ipynb` to trigger the native on_failure email only after repeated failures, not a single blip.
-- Sensitive columns are masked dynamically via a Unity Catalog UDF (`governance_setup.ipynb`) driven by `governance_config.json`; RBAC grants are applied in `apply_rbca.ipynb`. Credentials come from `dbutils.secrets.get()` in the `sqlserver` scope, never hardcoded.
+- Sensitive columns are masked dynamically via a Unity Catalog UDF: `governance_setup.ipynb` creates the function, and `sqlserver_ingest.ipynb` applies it to the columns listed in `governance_config.json`. RBAC grants are applied in `apply_rbca.ipynb`. The two governance notebooks are not tasks of any job and hardcode `lh_nautical.bronze`. Credentials come from `dbutils.secrets.get()` in the `sqlserver` scope, never hardcoded.
 
 ## dbt architecture (`dbt/`)
 
@@ -117,15 +127,15 @@ Pre-aggregated marts (`marts/aggregates/`) — prefer these as the DAX/Power BI 
 - `agg_sales_regional_category_daily` — **1 row per (`date_id`, `channel`, `customer_state`, `category_name`).** Items/revenue only — deliberately excludes order counts to avoid fan-out double-counting on multi-category orders.
 - `agg_sales_regional_orders_daily` — **1 row per (`date_id`, `channel`, `customer_state`).** Order counts only, split out from the category aggregate for the same fan-out reason — join/blend the two by their shared grain in DAX rather than expecting one table to carry both order counts and category breakdowns.
 
-All aggregates already net out cancellations, returns, and ICMS/IPI taxes per their column descriptions — check each `.yml` before re-deriving a "net" figure in DAX to avoid double-counting.
+All aggregates take revenue from `paid`+`confirmed` orders only. Returns and ICMS/IPI taxes are deducted only in the net columns of `agg_customer_metrics`, `agg_product_performance` and `agg_sales_daily`; revenue in `agg_customer_monthly` and `agg_sales_regional_category_daily` is gross. Check each `.yml` before re-deriving a "net" figure in DAX to avoid double-counting.
 
-`fct_daily_stock_levels` is an incremental model with **deferred surrogate-key backfill**: because `dim_products`/`dim_locations` rows can arrive after the corresponding fact rows, `product_sk`/`location_sk` are populated best-effort on insert and then repaired by a `post_hook` MERGE that fills any still-`NULL` surrogate keys once the dimension row shows up. When touching this model, keep both the `merge` incremental strategy and that post-hook in sync — a naive `insert_overwrite`-style rewrite would defeat the late-arrival repair.
+`fct_daily_stock_levels` is an incremental model with **deferred surrogate-key backfill**: because `dim_products`/`dim_locations` rows can arrive after the corresponding fact rows, `product_variant_sk`/`location_sk` are populated best-effort on insert and then repaired by a `post_hook` MERGE that fills any still-`NULL` surrogate keys once the dimension row shows up. When touching this model, keep both the `merge` incremental strategy and that post-hook in sync: incremental runs read only the last 7 days of the snapshot, so `insert_overwrite` without `partition_by` replaces the whole table with that window and loses the history. After a gap of more than 7 days between runs, rebuild it with `--full-refresh`.
 
-Shared macros: `dedupe_latest()`, `keep_required_rows()`, and `filter_valid_orders()` (`macros/data_quality_and_dedupe.sql`) handle `qualify row_number()` deduping, dropping rows with missing mandatory columns, and filtering out invalid/future-dated orders — used across staging/intermediate models rather than repeating the pattern inline. `convert_currency()` and `days_between()` (own files under `macros/`) handle USD/BRL conversion (via `stg_exchange_rates`) and date-diff arithmetic, both used in `int_purchases_enriched`/`int_supplier_delivery_delay`.
+Shared macros: `dedupe_latest()`, `keep_required_rows()`, and `filter_valid_orders()` (`macros/data_quality_and_dedupe.sql`) handle `qualify row_number()` deduping, dropping rows with missing mandatory columns, and dropping rows of orders absent from `stg_orders` — used across staging models rather than repeating the pattern inline. `convert_currency()` and `days_between()` (own files under `macros/`) handle USD/BRL conversion (via `stg_exchange_rates`) and date-diff arithmetic, both used in `int_purchases_enriched`/`int_supplier_delivery_delay`.
 
 `snapshots/snap_stock_levels.sql` (timestamp strategy on `stg_stock_levels`, keyed on `stock_level_id`) is the SCD2 history feeding `fct_daily_stock_levels`. `seeds/seed_category_fix.csv` is a manual lookup (by `product_type`) that `int_products_categorized` joins against to correct miscategorized/misspelled product types from the source system.
 
-Tests live in `dbt/tests/` as one directory per fact table (`fct_daily_stock_levels/`, `fct_purchases/`, `fct_returns/`) containing singular assertion SQL (e.g. no negative quantities, no future dates, 7-day reconciliation against source snapshots) in addition to schema tests declared in each model's `.yml`.
+Singular tests live in `dbt/tests/`: one directory per fact table (`fct_daily_stock_levels/`, `fct_purchases/`, `fct_returns/`, `fct_sales/`) plus two `fct_sales` assertions at the root, containing assertion SQL (e.g. no negative quantities, no future dates, 7-day reconciliation against source snapshots) in addition to schema tests declared in each model's `.yml`.
 
 ## Demand forecasting workstream (`forecasting/`)
 
