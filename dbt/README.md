@@ -36,8 +36,8 @@ The `generate_schema_name` macro ([`macros/generate_schema_name.sql`](macros/gen
 **Marts** (17):
 
 * Dimensions (7): `dim_calendary`, `dim_customers`, `dim_customer_addresses` (SCD Type 2), `dim_employees`, `dim_locations`, `dim_products`, `dim_suppliers`.
-* Facts (4): `fct_sales` (one row per order item), `fct_returns`, `fct_purchases`, `fct_daily_stock_levels` (incremental, with a post-hook that backfills surrogate keys for late-arriving dimension rows).
-* Aggregates (6, in `marts/aggregates/`): `agg_customer_metrics`, `agg_customer_monthly`, `agg_product_performance`, `agg_sales_daily`, `agg_sales_regional_category_daily`, `agg_sales_regional_orders_daily`. They already net out cancellations, returns and taxes, so prefer them over summing the facts for BI.
+* Facts (4): `fct_sales` (one row per order item), `fct_returns`, `fct_purchases`, `fct_daily_stock_levels` (incremental: merges the last 7 days of stock history, with a post-hook that backfills surrogate keys for late-arriving dimension rows; rebuild with `--full-refresh` if more than 7 days passed since the previous build).
+* Aggregates (6, in `marts/aggregates/`): `agg_customer_metrics`, `agg_customer_monthly`, `agg_product_performance`, `agg_sales_daily`, `agg_sales_regional_category_daily`, `agg_sales_regional_orders_daily`. They take revenue from paid and confirmed orders only, so prefer them over summing the facts for BI. `agg_customer_metrics`, `agg_product_performance` and `agg_sales_daily` also provide net figures after returns and taxes; revenue in `agg_customer_monthly` and `agg_sales_regional_category_daily` is gross.
 
 ## Macros
 
@@ -54,7 +54,8 @@ Run from this directory with the `desafio_lh` profile configured in `~/.dbt/prof
 ```bash
 dbt deps                       # install dbt_utils and codegen
 dbt build --target prod        # seeds, snapshot, models and tests
-dbt build -s <model_name>      # build one model with its upstream and downstream dependencies
+dbt build -s <model_name>      # build one model and run its tests
+dbt build -s +<model_name>+    # include its upstream and downstream dependencies
 dbt docs generate              # build the documentation site
 ```
 

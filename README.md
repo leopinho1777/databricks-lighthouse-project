@@ -65,6 +65,22 @@ docs/               Power BI dashboard guide
 
 Each bundle has its own `databricks.yml` and is deployed on its own; there is no single root bundle. The `prod` targets keep the original project workspace as a reference; to deploy elsewhere, set your host there, and in `orchestration` also the two job ids.
 
+## Documentation
+
+| README | What it covers |
+| :--- | :--- |
+| [Source data](data/README.md) | Table definitions, CSV samples, ER diagrams and the complete download |
+| [dbt project](dbt/README.md) | Layers, models, macros, tests and commands |
+| [Orchestration](databricks/orchestration/README.md) | The daily job that chains ingestion and transformation |
+| [RAG assistant](databricks/rag/README.md) | Design, pipeline, security model and deployment of the chat app |
+| [Demand forecasting](forecasting/README.md) | Deliverables, run order and data source convention of the study |
+| [Model experiments](forecasting/experiments/README.md) | The five experiments and their shared evaluation protocol |
+| [Panel regression](forecasting/experiments/eva_regression/README.md) | Log-linear fixed-effects regression, with and without bias correction |
+| [Random Forest](forecasting/experiments/eros_randomforest/README.md) | One pooled model across all product and location series |
+| [XGBoost](forecasting/experiments/gabriel_xgboost/README.md) | One global model of the 91-day total, tuned with Hyperopt |
+| [Prophet](forecasting/experiments/eros_prophet/README.md) | One model per series, comparing holiday, trend and seasonality settings |
+| [SARIMA](forecasting/experiments/pinho_sarima/README.md) | One SARIMAX per series, the statistical benchmark |
+
 ## Running it
 
 You need a Databricks workspace with Unity Catalog, the [Databricks CLI](https://docs.databricks.com/dev-tools/cli/), [`uv`](https://docs.astral.sh/uv/), dbt with the Databricks adapter and a SQL warehouse. The original SQL Server source is no longer available, so the Bronze layer is rebuilt from an archive of the Bronze tables (`ddl/*.sql` and `parquet/*.parquet`), available as a release download: [`bronze-archive.zip`](https://github.com/leopinho1777/databricks-lighthouse-project/releases/download/data-v1/bronze-archive.zip).
@@ -96,7 +112,9 @@ dbt docs generate
 
 The catalog creation, download, checksum and upload commands for step 3 are in [Download and restore](data/README.md#download-and-restore).
 
-With the original SQL Server available, `databricks bundle run ingestion` runs the incremental ingestion instead of the restore job (it reads credentials from the `sqlserver` secret scope). See the READMEs for [dbt](dbt/README.md), [orchestration](databricks/orchestration/README.md), [RAG](databricks/rag/README.md) and [forecasting](forecasting/README.md).
+`fct_daily_stock_levels` is incremental and reads only the last 7 days of stock history. If more than 7 days have passed since the previous build, rebuild it with `dbt build -s fct_daily_stock_levels --full-refresh --target prod`.
+
+With the original SQL Server available, `databricks bundle run ingestion` runs the incremental ingestion instead of the restore job (it reads credentials from the `sqlserver` secret scope).
 
 ## Data notes
 
