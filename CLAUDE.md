@@ -75,7 +75,7 @@ dbt build
 dbt docs generate && dbt docs serve
 ```
 
-There is no CI (`bitbucket-pipelines.yml` is a leftover Bitbucket starter template, which GitHub ignores) — treat `pytest`, `ruff`, and `dbt build` above as the checks to run manually before considering a change done.
+There is no CI — treat `pytest`, `ruff`, and `dbt build` above as the checks to run manually before considering a change done.
 
 ## Ingestion architecture (`databricks/ingestion`)
 
