@@ -2,11 +2,12 @@
 -- Purpose: Sparse daily stock fact built from stock level snapshots. One row per stock change day and
 --          product-location pair.
 
+-- Incremental runs merge the last 7 days by unique_key, which keeps the older history
 {{
     config(
         materialized='incremental',
         unique_key=['stock_level_day', 'product_variant_id', 'location_id'],
-        incremental_strategy='insert_overwrite',
+        incremental_strategy='merge',
         file_format='delta',
         post_hook=[
             "update {{ this }} set zero_quantity_movement_count = coalesce(zero_quantity_movement_count, 0), has_zero_quantity_movement_review = coalesce(has_zero_quantity_movement_review, false) where zero_quantity_movement_count is null or has_zero_quantity_movement_review is null",
