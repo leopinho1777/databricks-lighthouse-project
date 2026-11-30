@@ -6,10 +6,10 @@ Hyperopt (30 TPE evaluations) on a validation fold that lies strictly before the
 model is scored under the shared Stage 3 protocol (`../_shared/evaluate.py`) and logged to the
 `/Shared/02_model_comparison` MLflow experiment as `xgboost_v1`.
 
-**Result:** the only Stage 3 model that beats the `seasonal_naive_genuine_91d_v2` champion in any window: 1 of
-4 (2024-12-31, by 1.75 pp). It loses badly on 2025-04-01 and 2025-07-01. It has the lowest per-series RMSE and
-bias of the trained models. `month` carries 64.7% of its importance, which is the main open question about how
-well it generalizes.
+**Result:** beats the `seasonal_naive_genuine_91d_v2` champion in 1 of 4 windows (2024-12-31, by 1.75 pp); the
+panel regression with smearing is the only other Stage 3 run to win a window, the same one. It loses badly on
+2025-04-01 and 2025-07-01. It has the lowest per-series RMSE and bias of the trained models. `month` carries 64.7%
+of its importance, which is the main open question about how well it generalizes.
 
 ## Design
 

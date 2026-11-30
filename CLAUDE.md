@@ -168,7 +168,7 @@ Analysis code, not a committed dbt model or Databricks bundle. Scripts connect t
 
 ## Testing and validation
 
-- After making any changes to a dbt model, run `dbt build -s <model_name>` to verify the changes don't break anything. This builds only the changed model and its upstream/downstream dependencies, catching syntax errors, broken references, and test failures without the overhead of a full rebuild.
+- After making any changes to a dbt model, run `dbt build -s +<model_name>+` to verify the changes don't break anything. This builds the changed model with its upstream and downstream dependencies (without the `+` signs, only the model and its tests), catching syntax errors, broken references, and test failures without the overhead of a full rebuild.
   ```bash
-  dbt build -s dim_customer_addresses
+  dbt build -s +dim_customer_addresses+
   ```

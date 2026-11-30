@@ -346,9 +346,10 @@ only the scoring is shared. Everything is logged to `/Shared/02_model_comparison
   configurations, 0 of 20 windows beaten. Depth is the dominant lever (`depth10` is best, 87.9–107.0%); a depth
   cap forces the forest to generalize across entities instead of memorizing them through raw ID codes.
 - **XGBoost** ([`gabriel_xgboost/`](experiments/gabriel_xgboost/README.md), task 3.3): one global model on raw
-  counts, tuned with Hyperopt on an earlier fold. The only model to beat the champion in a window (2024-12-31,
-  77.1%), with the lowest per-series RMSE and bias, but 104.8% / 124.6% on the two low-season windows. It is fit
-  once and applied at all four cutoffs, not refit per window, and 64.7% of its importance sits on `month`.
+  counts, tuned with Hyperopt on an earlier fold. It beats the champion in one window (2024-12-31, 77.1%), as the
+  panel regression with smearing also does, and has the lowest per-series RMSE and bias, but scores 104.8% / 124.6%
+  on the two low-season windows. It is fit once and applied at all four cutoffs, not refit per window, and 64.7% of
+  its importance sits on `month`.
 - **Prophet** ([`eros_prophet/`](experiments/eros_prophet/README.md), task 3.4): one model per series, five
   configurations, 0 of 20 beaten. Holidays add nothing (within 0.22 pp of the no-holiday run); a rigid trend is
   best on the two off-peak windows; multiplicative seasonality is unstable on a log1p target.
