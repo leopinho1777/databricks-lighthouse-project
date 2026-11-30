@@ -32,7 +32,7 @@ flowchart LR
 ## Highlights
 
 * **Incremental ingestion with audit and alerting.** Single-key tables load by watermark; composite-key tables do a full reload with MERGE. Every run is idempotent, audited per table, and the BCB exchange-rate task sends an alert email only after three consecutive failed days; each run re-fetches the last 15 days, so short outages fill themselves in.
-* **Tested dbt project.** 44 models, 414 tests, 1 snapshot (SCD2 stock history) and 1 seed. A full `dbt build` of the restored data on 27 November 2026 ran 460 nodes with no errors: 455 succeeded and 5 [raised known warnings](#build-warnings). Shared macros handle deduplication, data-quality filters and USD/BRL conversion.
+* **Tested dbt project.** 44 models, 414 tests, 1 snapshot (SCD2 stock history) and 1 seed. A full `dbt build` of the restored data on 30 November 2026 ran 460 nodes with no errors: 456 succeeded and 4 [raised known warnings](#build-warnings). Shared macros handle deduplication, data-quality filters and USD/BRL conversion.
 * **Star schema built for BI.** Dimensions include an SCD2 customer-address history; aggregates (customer LTV and churn risk, product contribution margin, daily and regional sales) are shaped for Power BI. See the [dashboard guide](docs/dashboard_guide.md).
 * **LGPD governance.** Dynamic column masking through a Unity Catalog function driven by a JSON policy, plus role-based grants, implemented as notebooks for the original project workspace. The archive restore does not apply the masks: it creates the tables unmasked. Credentials come from Databricks secrets, never from code.
 * **Honest forecasting study.** Eleven stages from data exploration to a five-model comparison (regression, Random Forest, XGBoost, Prophet, SARIMA), all scored under one protocol against a seasonal-naive baseline. Result: no model beats the baseline in three or more of four windows, and forecasts are only usable at category x location level (11-39% WAPE for the two best models). The likely reasons are sparse demand (25-59% of product x location series sell nothing in a 91-day window), an annual cycle the baseline already captures, and synthetic data with no external signal to learn. Full write-up: [`forecasting/OVERVIEW.md`](forecasting/OVERVIEW.md).
@@ -105,13 +105,12 @@ With the original SQL Server available, `databricks bundle run ingestion` runs t
 
 ### Build warnings
 
-A full `dbt build` on 27 November 2026 raised five warnings:
+A full `dbt build` on 30 November 2026 raised four warnings:
 
 | Warnings | Source | Why |
 | :---: | :--- | :--- |
 | 3 | Relationship tests on `stg_return_items`, `stg_purchase_order_items` and `stg_goods_receipt_items` | Their parent was future-dated and filtered out. The items have no date to filter on, so they stay in staging and the intermediate inner joins drop them. These warnings stop once every parent date is in the past (after 27 January 2027). |
 | 1 | 7-day reconciliation of stock movements | The source keeps only current stock levels, so the snapshot has no accumulated history to reconcile movements against. In production, successive snapshots would build that history. |
-| 1 | `fct_daily_stock_levels` (adapter notice) | `insert_overwrite` is supported on SQL warehouses with DBR 17.1 or later; on older versions it behaves like a table materialization. |
 
 ## Team
 
